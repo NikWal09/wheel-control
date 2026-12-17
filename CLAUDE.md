@@ -27,6 +27,7 @@ QT_QPA_PLATFORM=offscreen QT_QPA_FONTDIR=C:/Windows/Fonts python -m ddcontrol.ma
   `cls.inst.cmd?` / `=val` / `!`, odpowiedzi `[cmd|val]`. `driver.py`: `SECTIONS`, `ACTIONS`,
   `OPENFFBOARD_DEFAULTS`, profile, auto-wybór sterownika XDrive (`axis.0.drvtype=13`), konsola.
   `simulator.py` – symulowana płytka do testów i trybu demo (każde nowe pole dodaj też tutaj).
+  `logger.py` – pomiary bazy do CSV (`python -m ddcontrol.openffboard.logger`).
 - `ddcontrol/ffbeast/` – FFBeast przez HID (`1115:22999`, raporty 0x21/0x22/0x25, 0xA3).
 - `ddcontrol/backend.py` – most Python ↔ QML (właściwości, zdarzenia, profile, konsola, banery).
 - `ddcontrol/qml/` – UI generowane ze schematu (`SchemaCards`, `SettingField`, `SettingSlider`);
