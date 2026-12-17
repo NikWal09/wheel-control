@@ -32,6 +32,10 @@ QT_QPA_PLATFORM=offscreen QT_QPA_FONTDIR=C:/Windows/Fonts python -m ddcontrol.ma
 - `ddcontrol/qml/` – UI generowane ze schematu (`SchemaCards`, `SettingField`, `SettingSlider`);
   `Theme.qml` – kolory, ikony, `formatField`.
 - `ddcontrol/gamepads.py` – pedały i kierownica przez WinMM; `storage.py` – profile i ustawienia.
+- `ddcontrol/pedals/` – konfiguracja firmware pedałów przez port COM (repo `esp32-firmware`, `pedals/README.md`):
+  port po numerze seryjnym `PEDALS-01` (zapasowo VID 0x303A) + potwierdzenie `get`; komendy `get/set/save/reset/
+  cal/stats/stream`, odpowiedzi `OK …`/`ERR …`. `simulator.py` odwzorowuje `pedals.ino` – zmiany protokołu dodaj też tam.
+  UI: `PedalFirmwareCard.qml` na stronie Pedały.
 - `WheelGraphic.qml` – rzut kierownicy z modelu STL: `tools/render_wheel.py <base.stl>` generuje
   `assets/wheel_front.png` (karbon, uchwyty, śruby, moduł diod; okna przezroczyste; łopatki wystają po bokach,
   pod obrazem) i wypisuje środki otworów przycisków i diod (wklejone w `slotPositions`/`ledPositions`).

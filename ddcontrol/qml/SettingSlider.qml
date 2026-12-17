@@ -17,8 +17,17 @@ ColumnLayout {
     readonly property real to: field.sliderMax !== undefined ? field.sliderMax : 100
     readonly property real stepSize: field.step || 1
     readonly property var presets: field.presets || []
-    readonly property real deviceValue: backend.settings[key] !== undefined ? backend.settings[key] : from
-    readonly property bool live: backend.baseConnected
+    // domyślnie ustawienia bazy; strona pedałów podaje swoje źródło wartości i zapis
+    property var values: backend.settings
+    property bool connected: backend.baseConnected
+    property var setter: null         // (key, value) => ...; null = backend.setSetting
+    readonly property real deviceValue: values[key] !== undefined ? values[key] : from
+    readonly property bool live: connected
+
+    function apply(v) {
+        if (setter) setter(key, v)
+        else backend.setSetting(key, v)
+    }
 
     spacing: 8
     opacity: live ? 1 : 0.45
@@ -61,7 +70,7 @@ ColumnLayout {
         enabled: root.live
         padding: 0
         implicitHeight: 22
-        onMoved: backend.setSetting(root.key, value)
+        onMoved: root.apply(value)
 
         background: Rectangle {
             x: slider.leftPadding
@@ -111,7 +120,7 @@ ColumnLayout {
                 text: Math.round(modelData * root.scale) + root.unit
                 active: root.live && Math.round(slider.value) === modelData
                 enabled: root.live
-                onClicked: backend.setSetting(root.key, modelData)
+                onClicked: root.apply(modelData)
             }
         }
     }
