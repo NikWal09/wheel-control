@@ -7,7 +7,7 @@ PageBase {
     Card {
         Layout.fillWidth: true
         title: "Kontroler pedałów"
-        subtitle: "ESP32-S3 jako gamepad USB · kalibracja i martwe strefy są w firmware pedałów"
+        subtitle: "ESP32-S3 jako gamepad USB · kalibracja i martwe strefy w karcie „Firmware pedałów”"
         icon: Theme.icPedals
 
         DevicePicker {
@@ -16,6 +16,11 @@ PageBase {
             currentKey: backend.pedalsDevice
             connected: backend.pedalsConnected
         }
+    }
+
+    PedalFirmwareCard {
+        Layout.fillWidth: true
+        wide: page.wide
     }
 
     GridLayout {

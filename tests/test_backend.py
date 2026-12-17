@@ -219,3 +219,47 @@ def test_button_map_from_first_version_is_kept(app, tmp_path):
     v1 = list(range(20, 34))
     store.set("wheelButtonMap", v1)
     assert Backend(store, simulate=True, links=[]).wheelButtonMap == v1
+
+
+def test_pedal_config_over_com_port(app, backend):
+    assert spin(app, lambda: backend.pedalConfigConnected and backend.pedalParams)
+    sim = backend._pedal_link.sim
+    assert backend.pedalConfigPort == "symulacja"
+    assert backend.pedalParams["brake.avg"] == 1
+    assert spin(app, lambda: backend.pedalStats.get("hx711_hz") == 80.0)
+    assert [f["key"] for f in backend.pedalParamFields][0] == "brake.range"
+
+    backend.setPedalParam("brake.avg", 6)
+    assert backend.pedalConfigDirty
+    assert spin(app, lambda: sim.params["brake.avg"] == 6)
+    backend.savePedals()
+    assert spin(app, lambda: not backend.pedalConfigDirty)
+    assert sim.nvs["brake.avg"] == 6
+
+
+def test_pedal_config_rejected_value_is_restored(app, backend):
+    assert spin(app, lambda: backend.pedalConfigConnected and backend.pedalParams)
+    toasts = []
+    backend.toast.connect(lambda m, k: toasts.append((m, k)))
+    backend.setPedalParam("gas.deadzone", 2000)
+    assert backend.pedalParams["gas.deadzone"] == 2000
+    assert spin(app, lambda: backend.pedalParams["gas.deadzone"] == 15)
+    assert any(k == "error" and "martwej strefy" in m for m, k in toasts)
+
+
+def test_pedal_calibration_and_stream(app, backend):
+    assert spin(app, lambda: backend.pedalConfigConnected and backend.pedalParams)
+    sim = backend._pedal_link.sim
+    sim.press.update(brake=0.0, gas=0.0)
+    backend.calibratePedals("zero")
+    assert spin(app, lambda: sim.commands[-1] == "cal zero" and not backend.pedalBusy)
+    sim.press.update(brake=1.0, gas=1.0)
+    backend.calibratePedals("gas.max")
+    assert spin(app, lambda: backend.pedalParams["gas.range"] == 350)
+    assert backend.pedalConfigDirty
+
+    backend.setPedalStream(True)
+    assert spin(app, lambda: backend.pedalStream and backend.pedalSample)
+    assert backend.pedalSample["gas"] == 1.0
+    backend.setPedalStream(False)
+    assert spin(app, lambda: not backend.pedalStream and not backend.pedalSample)

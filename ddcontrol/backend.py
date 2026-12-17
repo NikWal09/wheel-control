@@ -11,6 +11,8 @@ from .core import BaseLink, DeviceInfo, FirmwareSpec
 from .ffbeast.driver import FFBeastLink
 from .gamepads import (AXIS_NAMES, JoystickReader, SimulatedJoysticks, guess_role)
 from .openffboard.driver import OpenFFBoardLink
+from .pedals import protocol as pedal_proto
+from .pedals.link import PedalsLink
 from .storage import Store
 
 UI_RATE_MS = 16          # ~60 Hz odświeżania podglądu
@@ -35,6 +37,7 @@ ACTION_TOASTS = {
     "reboot": ("Restart bazy…", "info"),
     "dfu": ("Baza przechodzi w tryb DFU – wgraj firmware w STM32CubeProgrammer", "info"),
 }
+PEDAL_FIELDS = {f.key: f for f in pedal_proto.PARAMS}
 
 
 class Backend(QObject):
@@ -52,10 +55,12 @@ class Backend(QObject):
     appearanceChanged = Signal()
     consoleChanged = Signal()
     forceChanged = Signal()  # budżet siły: ustawienia bazy albo stała momentu silnika
+    pedalConfigChanged = Signal()  # port konfiguracyjny pedałów: połączenie, parametry, stan
+    pedalSampleChanged = Signal()
     toast = Signal(str, str, arguments=["message", "kind"])  # kind: info|success|error
 
     def __init__(self, store: Store | None = None, simulate: bool | None = None,
-                 links: list[BaseLink] | None = None) -> None:
+                 links: list[BaseLink] | None = None, pedal_link: PedalsLink | None = None) -> None:
         super().__init__()
         self._store = store or Store()
         self._simulation = bool(self._store.get("simulation", False) if simulate is None else simulate)
@@ -83,6 +88,15 @@ class Backend(QObject):
         self._pedals_ok = False
         self._wheel_ok = False
 
+        self._pedal_link = pedal_link or PedalsLink(simulate=self._simulation)
+        self._pcfg_port = ""
+        self._pcfg_params: dict[str, int] = {}
+        self._pcfg_dirty = False
+        self._pcfg_busy = ""
+        self._pcfg_stats: dict[str, float] = {}
+        self._pcfg_stream = False
+        self._pcfg_sample: pedal_proto.Sample | None = None
+
         self._learning = ""
         self._learn_started = 0.0
         self._learn_baseline: list[float] | int | None = None
@@ -104,6 +118,7 @@ class Backend(QObject):
         self._started = True
         for link in self._links:
             link.start()
+        self._pedal_link.start()
         self._enumerate_joysticks()
         self._timer.start()
 
@@ -112,6 +127,7 @@ class Backend(QObject):
         self._timer.stop()
         for link in self._links:
             link.stop()
+        self._pedal_link.stop()
 
     def _restart_links(self) -> None:
         for link in self._links:
@@ -128,6 +144,7 @@ class Backend(QObject):
 
     def _tick(self) -> None:
         self._drain_events()
+        self._drain_pedal_events()
         state = self._active.latest_state if self._active else None
         if state is not None:
             self._position, self._torque = state.position, state.torque
@@ -293,6 +310,7 @@ class Backend(QObject):
         self._simulation = enabled
         self._store.set("simulation", enabled)
         self._restart_links()
+        self._restart_pedal_link()
         self._enumerate_joysticks()
         self.baseChanged.emit()
 
@@ -579,6 +597,160 @@ class Backend(QObject):
         self._buttons = ws.buttons if ws else 0
         self._update_learning()
         self.inputsChanged.emit()
+
+    # --- pedały: konfiguracja firmware przez port COM ---------------------------------
+
+    def _restart_pedal_link(self) -> None:
+        self._pedal_link.stop()
+        if self._pcfg_port:
+            self._on_pedals_disconnected(silent=True)
+        self._pedal_link = PedalsLink(simulate=self._simulation)
+        if self._started:
+            self._pedal_link.start()
+
+    def _drain_pedal_events(self) -> None:
+        link = self._pedal_link
+        changed = False
+        while not link.events.empty():
+            ev = link.events.get_nowait()
+            changed = True
+            if ev.kind == "connected":
+                self._pcfg_port = ev.data
+                self._pcfg_dirty = False
+                self.toast.emit(f"Połączono z konfiguracją pedałów ({ev.data})", "success")
+            elif ev.kind == "disconnected":
+                self._on_pedals_disconnected()
+            elif ev.kind == "params":
+                self._pcfg_params = dict(ev.data)
+            elif ev.kind == "param":
+                name, value = ev.data
+                self._pcfg_params[name] = value
+            elif ev.kind == "saved":
+                self._pcfg_dirty = False
+                self.toast.emit("Ustawienia zapisane w pamięci pedałów", "success")
+            elif ev.kind == "reset":
+                self._pcfg_dirty = True
+                self.toast.emit("Przywrócono wartości domyślne – zapisz, aby zostały po odłączeniu", "info")
+            elif ev.kind == "calibrated":
+                target, _text = ev.data
+                if target == "zero":
+                    self.toast.emit("Zero pedałów ustawione", "success")
+                else:
+                    self._pcfg_dirty = True
+                    key = "brake.range" if target == "brake.max" else "gas.range"
+                    self.toast.emit(f"{PEDAL_FIELDS[key].label}: {self._pcfg_params.get(key)} – "
+                                    "zapisz, aby został po odłączeniu", "success")
+            elif ev.kind == "stats":
+                self._pcfg_stats = dict(ev.data)
+            elif ev.kind == "busy":
+                self._pcfg_busy = ev.data
+            elif ev.kind == "stream":
+                self._pcfg_stream = bool(ev.data)
+                if not self._pcfg_stream:
+                    self._pcfg_sample = None
+                    self.pedalSampleChanged.emit()
+            elif ev.kind == "error":
+                self.toast.emit(f"Pedały: {ev.data}", "error")
+        if changed:
+            self.pedalConfigChanged.emit()
+        sample = link.latest_sample if self._pcfg_stream else None
+        if sample is not None and sample != self._pcfg_sample:
+            self._pcfg_sample = sample
+            self.pedalSampleChanged.emit()
+
+    def _on_pedals_disconnected(self, silent: bool = False) -> None:
+        was = bool(self._pcfg_port)
+        self._pcfg_port, self._pcfg_params, self._pcfg_stats = "", {}, {}
+        self._pcfg_dirty, self._pcfg_busy, self._pcfg_stream = False, "", False
+        self._pcfg_sample = None
+        self.pedalConfigChanged.emit()
+        self.pedalSampleChanged.emit()
+        if was and not silent:
+            self.toast.emit("Port konfiguracyjny pedałów odłączony", "info")
+
+    @Property("QVariantList", constant=True)
+    def pedalParamFields(self) -> list:
+        return [f.to_qml() for f in pedal_proto.PARAMS]
+
+    @Property(bool, notify=pedalConfigChanged)
+    def pedalConfigConnected(self) -> bool:
+        return bool(self._pcfg_port)
+
+    @Property(str, notify=pedalConfigChanged)
+    def pedalConfigPort(self) -> str:
+        return self._pcfg_port
+
+    @Property("QVariantMap", notify=pedalConfigChanged)
+    def pedalParams(self) -> dict:
+        return dict(self._pcfg_params)
+
+    @Property(bool, notify=pedalConfigChanged)
+    def pedalConfigDirty(self) -> bool:
+        return self._pcfg_dirty
+
+    @Property(str, notify=pedalConfigChanged)
+    def pedalBusy(self) -> str:
+        """Kalibracja w toku ("cal zero" / "cal brake.max" / "cal gas.max") albo ""."""
+        return self._pcfg_busy
+
+    @Property("QVariantMap", notify=pedalConfigChanged)
+    def pedalStats(self) -> dict:
+        return dict(self._pcfg_stats)
+
+    @Property(bool, notify=pedalConfigChanged)
+    def pedalStream(self) -> bool:
+        return self._pcfg_stream
+
+    @Property("QVariantMap", notify=pedalSampleChanged)
+    def pedalSample(self) -> dict:
+        s = self._pcfg_sample
+        if s is None:
+            return {}
+        return {"t": s.t_ms, "raw": s.raw, "gas": (s.gas + 127) / 254, "brake": (s.brake + 127) / 254}
+
+    @Slot(str, float)
+    def setPedalParam(self, name: str, value: float) -> None:
+        field = PEDAL_FIELDS.get(name)
+        if field is None or not self._pcfg_port:
+            return
+        value = field.clamp(value)
+        if self._pcfg_params.get(name) == value:
+            return
+        self._pcfg_params[name] = value   # od razu w UI; po błędzie firmware wróci odczyt `get`
+        self._pedal_link.set_param(name, value)
+        self._pcfg_dirty = True
+        self.pedalConfigChanged.emit()
+
+    def _pedal_command(self, cmd: str) -> None:
+        if self._pcfg_port:
+            self._pedal_link.command(cmd)
+
+    @Slot()
+    def savePedals(self) -> None:
+        self._pedal_command("save")
+
+    @Slot()
+    def resetPedals(self) -> None:
+        self._pedal_command("reset")
+
+    @Slot()
+    def reloadPedals(self) -> None:
+        self._pedal_command("get")
+        self._pcfg_dirty = False
+        self.pedalConfigChanged.emit()
+
+    @Slot(str)
+    def calibratePedals(self, target: str) -> None:
+        if target in pedal_proto.CAL_TARGETS and not self._pcfg_busy:
+            self._pedal_command(f"cal {target}")
+
+    @Slot()
+    def refreshPedalStats(self) -> None:
+        self._pedal_command("stats")
+
+    @Slot(bool)
+    def setPedalStream(self, on: bool) -> None:
+        self._pedal_command("stream on" if on else "stream off")
 
     # --- uczenie: "naciśnij pedał / przycisk" ------------------------------------
 

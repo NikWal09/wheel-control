@@ -11,8 +11,11 @@ ColumnLayout {
     readonly property int step: field.step || 1
     readonly property int minimum: field.min !== undefined ? field.min : 0
     readonly property int maximum: field.max !== undefined ? field.max : 100
-    readonly property var deviceValue: backend.settings[key]
-    readonly property bool live: backend.baseConnected
+    property var values: backend.settings
+    property bool connected: backend.baseConnected
+    property var setter: null         // (key, value) => ...; null = backend.setSetting
+    readonly property var deviceValue: values[key]
+    readonly property bool live: connected
 
     spacing: 8
     opacity: live ? 1 : 0.45
@@ -20,7 +23,7 @@ ColumnLayout {
     function commit(v) {
         v = Math.max(minimum, Math.min(maximum, Math.round(v)))
         if (v !== deviceValue)  // np. wyjście z pola bez zmiany - nie wysyłaj (pary biegunów kasują kalibrację)
-            backend.setSetting(key, v)
+            setter ? setter(key, v) : backend.setSetting(key, v)
         input.text = v
         input.focus = false
     }
