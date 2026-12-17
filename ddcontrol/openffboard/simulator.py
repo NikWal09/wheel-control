@@ -57,15 +57,16 @@ DEFAULTS = {
     "xdrive.0.index": 1,
     "xdrive.0.state": 5,
     "xdrive.0.errors": 0,
-    "xdrive.0.vbus": 19500,
+    "xdrive.0.vbus": 24000,
     "xdrive.0.brake": 0,
     "xdrive.0.iq": 0,
     "xdrive.0.fwrev": 2026102302,
-    "xdrive.0.vsupply": 19500,
+    "xdrive.0.vsupply": 24000,
     "xdrive.0.res": 2000,
     "xdrive.0.ind": 400,
     "xdrive.0.calratio": 1003,
     "xdrive.0.indexfound": 1,
+    "main.0.estop": 0,
 }
 XDRIVE_DRVTYPE = 13  # MotorDriver::all_drivers w firmware
 READ_ONLY = {"axis.0.cpr", "xdrive.0.offset", "xdrive.0.iq", "xdrive.0.fwrev", "xdrive.0.vsupply", "xdrive.0.state", "xdrive.0.vbus", "xdrive.0.brake",
@@ -84,6 +85,13 @@ class SimulatedOpenFFBoard:
         self._lock = threading.Lock()
         self._t0 = time.monotonic()
         self._motion: tuple[str, float] | None = None  # ("cal" | "test", start)
+        self.estop_pressed = False
+
+    def press_estop(self, pressed: bool = True) -> None:
+        """Grzybek: wciśnięcie zatrzymuje, zwolnienie niczego nie kasuje (ESTOP_MANUAL_RESET)."""
+        self.estop_pressed = pressed
+        if pressed:
+            self.values["main.0.estop"] = 1
 
     # --- interfejs pyserial ----------------------------------------------------------
 
@@ -143,6 +151,13 @@ class SimulatedOpenFFBoard:
             classes = ["0:1:None"] + (["13:1:MKS XDrive (FOC)"] if self.with_xdrive else [])
             self._reply(f"[{echo}|" + "\n".join(classes) + "]\n")
             return
+        if kind == "set" and key == "main.0.estop":
+            # jak firmware z ESTOP_MANUAL_RESET: kasowanie odrzucone, póki grzybek wciśnięty
+            ok = not (val == 0 and self.estop_pressed)
+            if ok:
+                self.values[key] = 1 if val else 0
+            self._reply(f"[{echo}|{'OK' if ok else 'ERR'}]\n")
+            return
         if kind == "get" and key in self.values:
             self._reply(f"[{echo}|{self.values[key]}]\n")
         elif kind == "set" and key in self.values:
@@ -167,6 +182,8 @@ class SimulatedOpenFFBoard:
     def _system(self, cmd: str, echo: str) -> None:
         if cmd == "swver":
             self._reply(f"[{echo}|{SW_VERSION}]\n")
+        elif cmd == "temp":
+            self._reply(f"[{echo}|35]\n")
         elif cmd == "hwtype":
             self._reply(f"[{echo}|{HW_TYPE}]\n")
         elif cmd == "main":

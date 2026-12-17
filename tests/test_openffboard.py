@@ -263,3 +263,29 @@ def test_current_firmware_gives_no_warnings(sim_link):
     sim, link = sim_link
     link.request_reload()
     assert not any(e.kind == "error" for e in _events(link))
+
+
+def test_emergency_stop_needs_manual_reset(sim_link):
+    """Grzybek: aplikacja pokazuje stan, kasowanie działa dopiero po zwolnieniu (ESTOP_MANUAL_RESET)."""
+    sim, link = sim_link
+    _events(link)
+    sim.press_estop()
+    assert _wait(lambda: any(e.kind == "error" and "Zatrzymanie awaryjne aktywne" in e.data
+                             for e in _events(link)), timeout=3)
+    link.run_action("estopreset")
+    assert _wait(lambda: any(e.kind == "error" and "Nie skasowano" in e.data for e in _events(link)))
+    assert sim.values["main.0.estop"] == 1
+    sim.press_estop(False)
+    assert sim.values["main.0.estop"] == 1  # zwolnienie samo niczego nie kasuje
+    link.run_action("estopreset")
+    assert _wait(lambda: sim.values["main.0.estop"] == 0)
+    assert _wait(lambda: any(e.kind == "info" and "skasowane" in e.data for e in _events(link)))
+
+
+def test_estop_field_matches_firmware_command():
+    """main.estop musi istnieć w klasie głównej firmware (FFBHIDMain::registerCommands)."""
+    import pathlib
+    fw = pathlib.Path(__file__).resolve().parents[2] / "OpenFFBoard-XDrive/Firmware/FFBoard/UserExtensions/Src/FFBHIDMain_commmands.cpp"
+    if not fw.exists():
+        pytest.skip("brak repozytorium firmware obok aplikacji")
+    assert 'registerCommand("estop"' in fw.read_text(encoding="utf-8")

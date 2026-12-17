@@ -133,13 +133,18 @@ Kalibracja i martwe strefy zostają w firmware ESP32.
 **Symulatory** implementują ten sam interfejs co prawdziwe urządzenie (`serial.Serial` / `hid.device`),
 więc tryb demo i testy przechodzą przez dokładnie ten sam kod protokołu.
 
-## Do sprawdzenia na prawdziwym sprzęcie
+## Sprawdzenie na prawdziwym sprzęcie
 
-Oba protokoły są zaimplementowane według źródeł / dokumentacji i przetestowane na symulatorach,
-ale nie z fizyczną bazą:
+**OpenFFBoard + MKS XDrive:** aplikacja działa z prawdziwą bazą (zmiana ustawień na żywo, Assetto
+Corsa). Protokół z datą, wersjami i wynikami:
 
-- **OpenFFBoard**: czy firmware odpowiada na komendy `xdrive` zgodnie z kontraktem powyżej; zakres
-  `axis.power` dla MotorXDrive (aplikacja traktuje 32767 jako 100%).
+| Data | DD Control (commit) | `xdrive.fwrev` | pytest (Windows) | Co sprawdzone | Wynik |
+|---|---|---|---|---|---|
+| _do uzupełnienia_ | | | | | |
+
+**Nadal tylko na symulatorach:**
+
+- **OpenFFBoard**: zakres `axis.power` dla MotorXDrive (aplikacja traktuje 32767 jako 100%).
 - **FFBeast**: Report ID raportu stanu (dokumentacja go nie podaje; `python run.py -v` loguje
   pierwsze raporty) i maksymalny kąt obrotu przyjmowany przez firmware.
 - Mapowanie osi pedałów i numeracja przycisków kierownicy – użyj „Wykryj oś” i przypisywania
@@ -147,6 +152,23 @@ ale nie z fizyczną bazą:
 - Presety profili to punkty startowe, nie wartości zmierzone na tej bazie.
 
 Pierwsze testy rób z niską mocą i rękami z dala od kierownicy, zwłaszcza przy kalibracji i teście obrotu.
+
+**Zatrzymanie awaryjne:** *Diagnostyka XDrive* pokazuje stan grzybka (`main.estop`). Po zwolnieniu
+grzybka baza zostaje bez momentu, dopóki nie klikniesz *Skasuj zatrzymanie awaryjne* (`main.estop=0`);
+płytka odrzuca kasowanie, póki grzybek jest wciśnięty.
+
+## Pomiary bazy do CSV
+
+```bash
+python -m ddcontrol.openffboard.logger --seconds 60 --out pomiar.csv            # najszybciej
+python -m ddcontrol.openffboard.logger --seconds 60 --rate 66 --out pomiar.csv  # jak DD Control (15 ms)
+python -m ddcontrol.openffboard.logger --demo --seconds 5                       # bez sprzętu
+```
+
+Kolumny: czas, czas odpowiedzi płytki, pozycja (surowa i w stopniach), moment, prąd `iq`, napięcie,
+rezystor hamujący, temperatura układu, stan, błędy, grzybek. Na koniec podsumowanie: częstotliwość,
+rozrzut okresu (odch. std, p99, maks.) i czas odpowiedzi. DD Control musi być wtedy zamknięty
+(jeden port COM).
 
 ![Force Feedback](docs/force-feedback.png)
 ![Baza i silnik – OpenFFBoard](docs/baza-openffboard.png)

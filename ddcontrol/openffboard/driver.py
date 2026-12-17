@@ -202,6 +202,10 @@ SECTIONS = (
         Field("xdrive.0.indexfound", "Indeks Z wykryty", 0, 1, kind="readonly", unit="",
               options=(("Nie", 0), ("Tak", 1)), live=True),
         Field("xdrive.0.offset", "Offset elektryczny", -(1 << 30), 1 << 30, kind="readonly", unit=""),
+        Field("main.0.estop", "Zatrzymanie awaryjne", 0, 1, kind="readonly", unit="",
+              options=(("Nie", 0), ("Aktywne", 1)), live=True,
+              description="Grzybek wciśnięty (main.estop). Po zwolnieniu baza zostaje bez momentu, "
+                          "dopóki nie klikniesz Skasuj zatrzymanie awaryjne."),
     )),
 )
 
@@ -220,6 +224,11 @@ ACTIONS = (
            confirm_text="Kierownica wykona +360° w prawo, 720° w lewo i wróci do zera (xdrive.test). "
                         "Puść kierownicę i upewnij się, że nic nie blokuje obrotu.",
            confirm_label="Start testu"),
+    Action("estopreset", "Skasuj zatrzymanie awaryjne", "warning", variant="danger", requires="xdrive.0",
+           confirm_title="Skasować zatrzymanie awaryjne?",
+           confirm_text="Baza wróci do pracy i może od razu dać moment (main.estop=0). "
+                        "Zwolnij grzybek i trzymaj ręce z dala od kierownicy.",
+           confirm_label="Skasuj"),
     Action("defaults", "Przywróć domyślne OpenFFBoard", "sync",
            confirm_title="Przywrócić domyślne ustawienia FFB?",
            confirm_text="Efekty, filtry, blokada i krzywa wrócą do wartości domyślnych OpenFFBoard. "
@@ -311,6 +320,7 @@ class OpenFFBoardLink(BaseLink):
         self._capture: list[p.Reply] | None = None
         self._live_keys = [k for k, f in self._fields.items() if f.live]
         self._port_name = ""
+        self._estop = False
 
     # --- wejście/wyjście ----------------------------------------------------------------
 
@@ -406,6 +416,12 @@ class OpenFFBoardLink(BaseLink):
                 self.events.put(Event("settings", dict(self._settings)))
         if key == "axis.0.power":
             self._power = max(1, reply.int_value() or 1)
+        if key == "main.0.estop":
+            active = reply.int_value() == 1
+            if active and not self._estop:
+                self.events.put(Event("error", "Zatrzymanie awaryjne aktywne – baza bez momentu. Po zwolnieniu "
+                                               "grzybka kliknij Skasuj zatrzymanie awaryjne (Baza i silnik)"))
+            self._estop = active
 
     # --- BaseLink ---------------------------------------------------------------------
 
@@ -536,6 +552,23 @@ class OpenFFBoardLink(BaseLink):
         if action_id == "selectxdrive":
             self._select_xdrive(dev, force=True)
             return  # ends_session: ponowne połączenie wczyta sekcje sterownika
+        if action_id == "estopreset":
+            done: dict[str, str] = {}
+            self._awaiting = ({"main.0.estop"}, done)
+            try:
+                self._send(dev, [p.set_("main.0.estop", 0), p.get("main.0.estop")])
+                self._pump(dev, 1.0, until=lambda: "main.0.estop" in done)
+            finally:
+                self._awaiting = None
+            value = p.Reply("", done.get("main.0.estop", "")).int_value()
+            if value == 0:
+                self._estop = False
+                self._settings["main.0.estop"] = 0
+                self.events.put(Event("settings", dict(self._settings)))
+                self.events.put(Event("info", "Zatrzymanie awaryjne skasowane"))
+            else:
+                self.events.put(Event("error", "Nie skasowano zatrzymania awaryjnego – czy grzybek jest zwolniony?"))
+            return
         if action_id == "defaults":
             # tylko komendy, które ten firmware zna (odpowiedział na nie przy odczycie)
             values = {k: v for k, v in OPENFFBOARD_DEFAULTS.items() if k in self._settings}
